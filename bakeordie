@@ -1,0 +1,301 @@
+-- Services
+local players = game:GetService("Players")
+local workspace = game:GetService("Workspace")
+local replicatedStorage = game:GetService("ReplicatedStorage")
+
+-- Compatibility for executor fireproximityprompt
+local firePrompt = fireproximityprompt or (syn and syn.fireproximityprompt)
+
+local player = players.LocalPlayer
+
+-- Configuration (Place IDs)
+local GAME_1_ID = 79327754502290
+local GAME_2_ID = 86479448397834
+
+-- Candy Collector Settings
+local TELEPORT_DELAY = 1.25
+local TARGET_NAMES = {"candycorn", "candycornchest"}
+
+-- ==========================================
+-- GUI & DISPLAY TRACKER SETUP
+-- ==========================================
+local playerGui = player:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("CandyTrackerGui") then
+    playerGui.CandyTrackerGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "CandyTrackerGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 240, 0, 50)
+frame.Position = UDim2.new(0.5, -120, 0, 15)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = frame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 140, 0)
+stroke.Thickness = 2
+stroke.Parent = frame
+
+local textLabel = Instance.new("TextLabel")
+textLabel.Size = UDim2.new(1, 0, 1, 0)
+textLabel.BackgroundTransparency = 1
+textLabel.TextColor3 = Color3.fromRGB(255, 170, 0)
+textLabel.TextSize = 16
+textLabel.Font = Enum.Font.GothamBold
+textLabel.Text = "Candy Corn Earned: +0"
+textLabel.Parent = frame
+
+local startingCandy = nil
+
+local function parseNumber(str)
+    if not str then return nil end
+    local numStr = string.gsub(str, "[^%d]", "")
+    return tonumber(numStr)
+end
+
+local function hookDisplayTracker()
+    task.spawn(function()
+        while task.wait(0.2) do
+            for _, v in ipairs(playerGui:GetDescendants()) do
+                if v:IsA("TextLabel") or v:IsA("TextBox") then
+                    local parentName = string.lower(v.Parent and v.Parent.Name or "")
+                    local labelName = string.lower(v.Name)
+                    local textLower = string.lower(v.Text)
+                    
+                    if string.find(labelName, "candy") or string.find(parentName, "candy") or string.find(textLower, "candy") then
+                        local currentCandy = parseNumber(v.Text)
+                        if currentCandy then
+                            if not startingCandy then
+                                startingCandy = currentCandy
+                            end
+                            local earned = currentCandy - startingCandy
+                            textLabel.Text = "Candy Corn Earned: +" .. tostring(earned)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+hookDisplayTracker()
+
+-- ==========================================
+-- GAME 1: CANDY COLLECTOR ROUTINE
+-- ==========================================
+local function triggerPrompt(prompt)
+    if not prompt then return end
+    
+    pcall(function()
+        prompt.Enabled = true
+        prompt.HoldDuration = 0
+        prompt.MaxActivationDistance = 999999
+    end)
+
+    for i = 1, 4 do
+        if firePrompt then
+            pcall(function() firePrompt(prompt) end)
+        end
+        pcall(function()
+            prompt:InputHoldBegin()
+            task.wait(0.01)
+            prompt:InputHoldEnd()
+        end)
+        task.wait(0.02)
+    end
+end
+
+local function processTarget(target, humanoidRootPart)
+    if not target or not humanoidRootPart then return end
+    
+    local targetPart = target:IsA("BasePart") and target or (target:IsA("Model") and (target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart")))
+    if not targetPart then return end
+
+    local isChest = string.find(string.lower(target.Name), "chest") ~= nil
+    if isChest then
+        task.wait(0.15)
+    end
+
+    humanoidRootPart.CFrame = targetPart.CFrame + Vector3.new(0, 2, 0)
+    task.wait(0.08)
+
+    local promptsFound = false
+    
+    if isChest and not target:FindFirstChildWhichIsA("ProximityPrompt", true) then
+        task.wait(0.2)
+    end
+
+    for _, obj in ipairs(target:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") then
+            promptsFound = true
+            triggerPrompt(obj)
+        end
+    end
+    
+    if target:IsA("ProximityPrompt") then
+        promptsFound = true
+        triggerPrompt(target)
+    end
+
+    if promptsFound then
+        print("Auto-triggered prompt for: " .. target.Name)
+    else
+        print("Teleported to: " .. target.Name .. " (No ProximityPrompt found)")
+    end
+
+    task.wait(TELEPORT_DELAY - 0.08)
+end
+
+local function sendGame1FinalRemote()
+    print("Teleport loop complete. Firing final ZAP remote event (Snippet 4)...")
+    
+    local function fireSnippet4()
+        local success, err = pcall(function()
+            local zapFolder = replicatedStorage:WaitForChild("ZAP", 10)
+            local zapReliable = zapFolder:WaitForChild("ZAP_RELIABLE", 10)
+            local args = {
+                buffer.fromstring("\""),
+                {}
+            }
+            zapReliable:FireServer(unpack(args))
+        end)
+        
+        if success then
+            print("Successfully fired final remote event!")
+        else
+            warn("Failed to fire remote event: " .. tostring(err))
+        end
+    end
+
+    fireSnippet4()
+
+    task.spawn(function()
+        while game.PlaceId == GAME_1_ID or game.PlaceId ~= GAME_2_ID do
+            task.wait(10)
+            if game.PlaceId == GAME_1_ID then
+                print("Still in Game 1 after 10 seconds. Re-firing Snippet 4...")
+                fireSnippet4()
+            else
+                break
+            end
+        end
+    end)
+end
+
+local function collectAllCandy()
+    print("--- Starting Game 1 Candy Routine ---")
+    
+    local character = player.Character or player.CharacterAdded:Wait()
+    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+    
+    task.wait(1)
+    
+    print("Searching for items: CandyCorn and CandyCornChest")
+    
+    for _, descendant in ipairs(workspace:GetDescendants()) do
+        if descendant and descendant.Parent then
+            local lowerName = string.lower(descendant.Name)
+            local matchesTarget = false
+            for _, nameTarget in ipairs(TARGET_NAMES) do
+                if lowerName == nameTarget or string.find(lowerName, nameTarget) then
+                    matchesTarget = true
+                    break
+                end
+            end
+            
+            if matchesTarget then
+                if descendant:IsA("BasePart") or descendant:IsA("Model") or descendant:IsA("ProximityPrompt") then
+                    processTarget(descendant, humanoidRootPart)
+                end
+            end
+        end
+    end
+    
+    print("Finished teleporting and collecting!")
+    sendGame1FinalRemote()
+end
+
+-- ==========================================
+-- GAME 2: SECONDARY ROUTINE (Custom Timings)
+-- ==========================================
+local function fireGame2Sequence()
+    local zapFolder = replicatedStorage:WaitForChild("ZAP", 15)
+    local zapReliable = zapFolder:WaitForChild("ZAP_RELIABLE", 15)
+    
+    if not zapReliable then
+        warn("ERROR: ZAP_RELIABLE not found in Game 2!")
+        return
+    end
+
+    print("ZAP_RELIABLE found! Firing Game 2 snippets...")
+
+    -- 1. Snippet 1 (Instant / 0 delay)
+    local success1, err1 = pcall(function()
+        zapReliable:FireServer(buffer.fromstring("\r"), {})
+    end)
+    if success1 then
+        print("SUCCESS: Fired Snippet 1 (\r)")
+    else
+        warn("FAILED to fire Snippet 1: " .. tostring(err1))
+    end
+
+    -- 2. Snippet 2 (0.12s delay)
+    task.wait(0.12)
+    local success2, err2 = pcall(function()
+        zapReliable:FireServer(buffer.fromstring("\v\001"), {})
+    end)
+    if success2 then
+        print("SUCCESS: Fired Snippet 2 (\v\001)")
+    else
+        warn("FAILED to fire Snippet 2: " .. tostring(err2))
+    end
+
+    -- 3. Snippet 3 (0.1s delay)
+    task.wait(0.1)
+    local success3, err3 = pcall(function()
+        zapReliable:FireServer(buffer.fromstring("\f"), {})
+    end)
+    if success3 then
+        print("SUCCESS: Fired Snippet 3 (\f)")
+    else
+        warn("FAILED to fire Snippet 3: " .. tostring(err3))
+    end
+
+    print("--- Game 2 Sequence Fired ---")
+end
+
+local function startSecondGameRoutine()
+    print("--- Starting Game 2 Routine ---")
+    
+    local character = player.Character or player.CharacterAdded:Wait()
+    task.wait(1)
+
+    -- Repeat sequence every 25 seconds if not transferred to Game 1
+    while game.PlaceId == GAME_2_ID do
+        fireGame2Sequence()
+        print("Waiting 25 seconds before retrying Game 2 snippets...")
+        task.wait(25)
+    end
+end
+
+-- ==========================================
+-- ROUTINE ROUTER
+-- ==========================================
+if game.PlaceId == GAME_2_ID then
+    task.spawn(startSecondGameRoutine)
+elseif game.PlaceId == GAME_1_ID then
+    task.spawn(collectAllCandy)
+else
+    print("Current PlaceId (" .. tostring(game.PlaceId) .. ") did not match Game 1 or Game 2, running Game 1 routine by default.")
+    task.spawn(collectAllCandy)
+end
