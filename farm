@@ -1,0 +1,309 @@
+-- Client / Executor Luau script:
+-- Place 1: 7071444234 (save JobId + Truck3.Hitbox + LobbyAction "Start")
+-- Place 2: 7126404880 (0.4s countdown -> explicit bonetreat & pawcandy passes at 0.05s until 0 remain -> queue & return)
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TeleportService = game:GetService("TeleportService")
+local Workspace = game:GetService("Workspace")
+
+local PLACE_1_ID = 7071444234
+local PLACE_2_ID = 7126404880
+local STARTUP_COUNTDOWN = 0.4
+local STEP_DELAY = 0.05
+local JOB_FILE = "saved_lobby_jobid.txt"
+
+-- Raw script URL used by queue_on_teleport to re-run after returning to Place 1.
+local SCRIPT_URL = "https://raw.githubusercontent.com/arandomcoderthatmakesscripts/Script/refs/heads/main/pet%20auto%20farm"
+
+local localPlayer = Players.LocalPlayer
+local isRunning = true
+local returnTriggered = false
+
+-- Normalize both _G.autoExec / _G.G_AutoExec and getgenv() flags so any loader works.
+local function isAutoExecEnabled()
+	local env = (typeof(getgenv) == "function" and getgenv()) or nil
+	if _G.autoExec == false or _G.G_AutoExec == false or (env and (env.autoExec == false or env.G_AutoExec == false)) then
+		return false
+	end
+	if _G.autoExec == true or _G.G_AutoExec == true or (env and (env.autoExec == true or env.G_AutoExec == true)) then
+		return true
+	end
+	return true
+end
+
+local function saveJobId(jobId)
+	if not jobId or jobId == "" then
+		return
+	end
+	getgenv().SAVED_LOBBY_JOB_ID = jobId
+	if typeof(writefile) == "function" then
+		pcall(writefile, JOB_FILE, jobId)
+	end
+end
+
+local function loadSavedJobId()
+	if getgenv().SAVED_LOBBY_JOB_ID then
+		return getgenv().SAVED_LOBBY_JOB_ID
+	end
+	if typeof(isfile) == "function" and typeof(readfile) == "function" then
+		local ok, contents = pcall(function()
+			if isfile(JOB_FILE) then
+				return readfile(JOB_FILE)
+			end
+		end)
+		if ok and contents and contents ~= "" then
+			return contents
+		end
+	end
+	return nil
+end
+
+local function getCharacterRoot()
+	local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+	return character:WaitForChild("HumanoidRootPart")
+end
+
+local function getTargetCFrame(target)
+	if not target or not target.Parent then
+		return nil
+	end
+
+	if target:IsA("BasePart") then
+		return target.CFrame
+	elseif target:IsA("Model") then
+		return target:GetPivot()
+	elseif target:IsA("Attachment") then
+		return target.WorldCFrame
+	end
+
+	local part = target:FindFirstChildWhichIsA("BasePart", true)
+	return part and part.CFrame or nil
+end
+
+local function teleportToTarget(target, verticalOffset)
+	local root = getCharacterRoot()
+	local cf = getTargetCFrame(target)
+	if not cf then
+		return false
+	end
+
+	local offset = verticalOffset or 0
+	root.CFrame = cf + Vector3.new(0, offset, 0)
+	return true
+end
+
+local function resolvePickupAnchor(obj, expectedNameLower)
+	if obj:IsA("Model") then
+		return obj
+	end
+
+	if obj:IsA("BasePart") or obj:IsA("Attachment") then
+		local ancestorModel = obj:FindFirstAncestorOfClass("Model")
+		if ancestorModel and string.lower(ancestorModel.Name) == expectedNameLower then
+			return ancestorModel
+		end
+		return obj
+	end
+
+	local innerPart = obj:FindFirstChildWhichIsA("BasePart", true)
+	return innerPart or obj
+end
+
+local function findAllByExactName(targetName)
+	local expectedLower = string.lower(targetName)
+	local matches = {}
+	local seen = {}
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if string.lower(obj.Name) == expectedLower then
+			local anchor = resolvePickupAnchor(obj, expectedLower)
+			if anchor and anchor.Parent and not seen[anchor] then
+				seen[anchor] = true
+				table.insert(matches, anchor)
+			end
+		end
+	end
+
+	return matches
+end
+
+local function sweepName(targetName, visitedThisCycle)
+	local items = findAllByExactName(targetName)
+	local visitedCount = 0
+
+	for _, item in ipairs(items) do
+		if not isRunning or game.PlaceId ~= PLACE_2_ID then
+			return 0, true
+		end
+
+		if item and item.Parent and not visitedThisCycle[item] then
+			visitedThisCycle[item] = true
+			if teleportToTarget(item, 0) then
+				visitedCount += 1
+				task.wait(STEP_DELAY)
+			end
+		end
+	end
+
+	return #items, false
+end
+
+local function armNextTeleport()
+	local queueFn = queue_on_teleport
+		or (syn and syn.queue_on_teleport)
+		or (fluxus and fluxus.queue_on_teleport)
+
+	if typeof(queueFn) ~= "function" or SCRIPT_URL == "" then
+		return
+	end
+
+	local payload = ([[
+		if getgenv()._AUTO_RETURN_ARMED then return end
+		getgenv()._AUTO_RETURN_ARMED = true
+		task.delay(6, function()
+			getgenv()._AUTO_RETURN_ARMED = false
+		end)
+		_G.autoExec = true
+		_G.G_AutoExec = true
+		if typeof(getgenv) == "function" then
+			getgenv().autoExec = true
+			getgenv().G_AutoExec = true
+		end
+		loadstring(game:HttpGet(%q))()
+	]]):format(SCRIPT_URL)
+
+	pcall(queueFn, payload)
+end
+
+local function tryTeleport(placeId, jobId)
+	armNextTeleport()
+	local ok, err = pcall(function()
+		if jobId and jobId ~= "" then
+			TeleportService:TeleportToPlaceInstance(placeId, jobId, localPlayer)
+		else
+			TeleportService:Teleport(placeId, localPlayer)
+		end
+	end)
+	if not ok then
+		warn("[Return] Teleport error:", err)
+	end
+	return ok
+end
+
+local function returnToPlace1()
+	if returnTriggered then
+		return
+	end
+	returnTriggered = true
+	isRunning = false
+
+	local savedJobId = loadSavedJobId()
+
+	if savedJobId then
+		tryTeleport(PLACE_1_ID, savedJobId)
+		task.wait(3)
+		if game.PlaceId == PLACE_1_ID then
+			return
+		end
+	end
+
+	for attempt = 1, 5 do
+		if game.PlaceId == PLACE_1_ID then
+			return
+		end
+		tryTeleport(PLACE_1_ID, nil)
+		task.wait(4 + attempt)
+	end
+end
+
+local function runLobbyFlow()
+	saveJobId(game.JobId)
+
+	local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+	local lobbyAction = remotes and remotes:WaitForChild("LobbyAction", 10)
+	local roundTrucks = Workspace:WaitForChild("RoundTrucks", 10)
+	local truck3 = roundTrucks and roundTrucks:WaitForChild("Truck3", 10)
+	local hitbox = truck3 and truck3:WaitForChild("Hitbox", 10)
+
+	while isRunning and game.PlaceId == PLACE_1_ID do
+		if hitbox and hitbox.Parent then
+			teleportToTarget(hitbox, 3)
+		end
+		if lobbyAction and lobbyAction:IsA("RemoteFunction") then
+			pcall(function()
+				lobbyAction:InvokeServer("Start")
+			end)
+		end
+		task.wait(1)
+	end
+end
+
+local function waitCountdown(seconds)
+	local elapsed = 0
+	while isRunning and elapsed < seconds do
+		local step = math.min(0.05, seconds - elapsed)
+		task.wait(step)
+		elapsed += step
+	end
+end
+
+local function runPickupFlow()
+	getCharacterRoot()
+	waitCountdown(STARTUP_COUNTDOWN)
+
+	local emptyChecks = 0
+
+	while isRunning and game.PlaceId == PLACE_2_ID do
+		local visitedThisCycle = {}
+
+		local treatCount, abortedTreats = sweepName("bonetreat", visitedThisCycle)
+		if abortedTreats then
+			return
+		end
+
+		local candyCount, abortedCandies = sweepName("pawcandy", visitedThisCycle)
+		if abortedCandies then
+			return
+		end
+
+		if treatCount == 0 and candyCount == 0 then
+			emptyChecks += 1
+			if emptyChecks >= 3 then
+				break
+			end
+			task.wait(0.25)
+		else
+			emptyChecks = 0
+			task.wait(STEP_DELAY)
+		end
+	end
+
+	if game.PlaceId == PLACE_2_ID then
+		returnToPlace1()
+	end
+end
+
+if not isAutoExecEnabled() then
+	return
+end
+
+-- Keep the flags synced once started so queued re-executions inherit them cleanly.
+_G.autoExec = true
+_G.G_AutoExec = true
+if typeof(getgenv) == "function" then
+	getgenv().autoExec = true
+	getgenv().G_AutoExec = true
+end
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+if game.PlaceId == PLACE_1_ID then
+	task.spawn(runLobbyFlow)
+elseif game.PlaceId == PLACE_2_ID then
+	task.spawn(runPickupFlow)
+else
+	warn("Current PlaceId does not match 7071444234 or 7126404880:", game.PlaceId)
+end
